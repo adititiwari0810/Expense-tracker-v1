@@ -9,11 +9,11 @@
 
 services:
   - type: web
-    name: expense-tracker
+    name: expense-tracker-ts
     runtime: node
     plan: free
     rootDir: backend
-    buildCommand: "npm install && cd ../frontend && npm install && npm run build"
+    buildCommand: "npm install && npm run build && cd ../frontend && npm install && npm run build"
     startCommand: "npm start"
     envVars:
       - key: NODE_ENV

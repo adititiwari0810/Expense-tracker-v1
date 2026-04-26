@@ -1,24 +1,17 @@
 /**
  * Input validation for expense data.
- * Returns { valid: true } or { valid: false, errors: { field: message } }
+ *
+ * Returns a discriminated union: { valid: true } or { valid: false, errors }.
+ * Uses manual validation (no external libraries) for full control and zero deps.
  */
 
-const ALLOWED_CATEGORIES = [
-  'food',
-  'transport',
-  'utilities',
-  'entertainment',
-  'healthcare',
-  'shopping',
-  'education',
-  'housing',
-  'other',
-];
+import { ALLOWED_CATEGORIES, type ExpenseCategory } from '../types/expense';
+import type { ValidationResult } from '../types/api';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-function validateExpense(body) {
-  const errors = {};
+export function validateExpense(body: Record<string, unknown>): ValidationResult {
+  const errors: Record<string, string> = {};
 
   // idempotency_key: required, non-empty string
   if (!body.idempotency_key || typeof body.idempotency_key !== 'string' || body.idempotency_key.trim() === '') {
@@ -30,9 +23,9 @@ function validateExpense(body) {
     errors.amount = 'amount is required';
   } else if (!Number.isInteger(body.amount)) {
     errors.amount = 'amount must be an integer (cents)';
-  } else if (body.amount <= 0) {
+  } else if ((body.amount as number) <= 0) {
     errors.amount = 'amount must be greater than 0';
-  } else if (body.amount > 999_999_999) {
+  } else if ((body.amount as number) > 999_999_999) {
     // ~$10M max per expense — prevents overflow
     errors.amount = 'amount exceeds maximum allowed value';
   }
@@ -40,7 +33,7 @@ function validateExpense(body) {
   // category: required, must be from allowed list
   if (!body.category || typeof body.category !== 'string') {
     errors.category = 'category is required';
-  } else if (!ALLOWED_CATEGORIES.includes(body.category.toLowerCase())) {
+  } else if (!ALLOWED_CATEGORIES.includes(body.category.toLowerCase() as ExpenseCategory)) {
     errors.category = `category must be one of: ${ALLOWED_CATEGORIES.join(', ')}`;
   }
 
@@ -66,7 +59,10 @@ function validateExpense(body) {
   }
 
   const valid = Object.keys(errors).length === 0;
-  return { valid, errors: valid ? undefined : errors };
+  if (valid) {
+    return { valid: true };
+  }
+  return { valid: false, errors };
 }
 
-module.exports = { validateExpense, ALLOWED_CATEGORIES };
+export { ALLOWED_CATEGORIES };

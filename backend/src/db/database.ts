@@ -6,16 +6,17 @@
  * for preventing duplicate expense records.
  */
 
-const Database = require('better-sqlite3');
-const fs = require('fs');
-const path = require('path');
-const logger = require('../utils/logger');
+import Database from 'better-sqlite3';
+import type BetterSqlite3 from 'better-sqlite3';
+import fs from 'fs';
+import path from 'path';
+import logger from '../utils/logger';
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'expenses.db');
+const DB_PATH: string = process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'expenses.db');
 
-let db;
+let db: BetterSqlite3.Database | undefined;
 
-function getDb() {
+export function getDb(): BetterSqlite3.Database {
   if (!db) {
     const dbDir = path.dirname(DB_PATH);
     fs.mkdirSync(dbDir, { recursive: true });
@@ -33,8 +34,8 @@ function getDb() {
   return db;
 }
 
-function runMigrations(db) {
-  db.exec(`
+function runMigrations(database: BetterSqlite3.Database): void {
+  database.exec(`
     CREATE TABLE IF NOT EXISTS expenses (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
       idempotency_key TEXT    NOT NULL UNIQUE,
@@ -52,12 +53,10 @@ function runMigrations(db) {
   logger.info('Database migrations complete');
 }
 
-function closeDb() {
+export function closeDb(): void {
   if (db) {
     db.close();
     db = undefined;
     logger.info('Database connection closed');
   }
 }
-
-module.exports = { getDb, closeDb };

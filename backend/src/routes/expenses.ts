@@ -5,12 +5,14 @@
  * All business logic lives in expenseService.
  */
 
-const express = require('express');
-const { validateExpense, ALLOWED_CATEGORIES } = require('../utils/validation');
-const ExpenseService = require('../services/expenseService');
-const logger = require('../utils/logger');
+import { Router, type Request, type Response } from 'express';
+import { validateExpense, ALLOWED_CATEGORIES } from '../utils/validation';
+import ExpenseService from '../services/expenseService';
+import logger from '../utils/logger';
+import { asCents, type ExpenseCategory } from '../types/expense';
+import type { CreateExpenseResponse, ErrorResponse } from '../types/api';
 
-const router = express.Router();
+const router = Router();
 
 /**
  * POST /api/expenses
@@ -21,9 +23,9 @@ const router = express.Router();
  * - 400: Validation error
  * - 500: Unexpected server error
  */
-router.post('/', (req, res) => {
+router.post('/', (req: Request, res: Response<CreateExpenseResponse | ErrorResponse>) => {
   try {
-    const validation = validateExpense(req.body);
+    const validation = validateExpense(req.body as Record<string, unknown>);
     if (!validation.valid) {
       return res.status(400).json({
         error: 'Validation failed',
@@ -31,12 +33,18 @@ router.post('/', (req, res) => {
       });
     }
 
-    const { idempotency_key, amount, category, description, date } = req.body;
+    const { idempotency_key, amount, category, description, date } = req.body as {
+      idempotency_key: string;
+      amount: number;
+      category: string;
+      description?: string;
+      date: string;
+    };
 
     const { expense, created } = ExpenseService.createExpense({
       idempotency_key,
-      amount,
-      category: category.toLowerCase(),
+      amount: asCents(amount),
+      category: category.toLowerCase() as ExpenseCategory,
       description: description || '',
       date,
     });
@@ -46,10 +54,11 @@ router.post('/', (req, res) => {
       expense,
       duplicate: !created,
     });
-  } catch (err) {
+  } catch (err: unknown) {
+    const error = err as Error;
     logger.error('POST /api/expenses failed', {
-      error: err.message,
-      stack: err.stack,
+      error: error.message,
+      stack: error.stack,
     });
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -62,36 +71,31 @@ router.post('/', (req, res) => {
  * Query params:
  *   - category: filter by category (lowercase)
  *   - sort: only "date_desc" supported (default)
- *
- * Response includes:
- *   - expenses: array of expense objects
- *   - total: sum of visible expenses (integer cents)
- *   - count: number of visible expenses
- *   - categories: all distinct categories in DB (for filter UI)
  */
-router.get('/', (req, res) => {
+router.get('/', (req: Request, res: Response) => {
   try {
-    const { category } = req.query;
+    const category = req.query.category as string | undefined;
 
     // Validate category if provided
-    if (category && !ALLOWED_CATEGORIES.includes(category.toLowerCase())) {
+    if (category && !ALLOWED_CATEGORIES.includes(category.toLowerCase() as ExpenseCategory)) {
       return res.status(400).json({
         error: `Invalid category. Must be one of: ${ALLOWED_CATEGORIES.join(', ')}`,
-      });
+      } satisfies ErrorResponse);
     }
 
     const result = ExpenseService.listExpenses({
-      category: category ? category.toLowerCase() : undefined,
+      category: category ? (category.toLowerCase() as ExpenseCategory) : undefined,
     });
 
     return res.json(result);
-  } catch (err) {
+  } catch (err: unknown) {
+    const error = err as Error;
     logger.error('GET /api/expenses failed', {
-      error: err.message,
-      stack: err.stack,
+      error: error.message,
+      stack: error.stack,
     });
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-module.exports = router;
+export default router;
