@@ -1,7 +1,22 @@
-# Expense Tracker
+# Expense Tracker (TypeScript)
 
 A production-grade personal finance tool for recording and reviewing expenses.  
-Built with correctness-first principles: **idempotent writes**, **integer-cent money**, and **retry-safe API design**.
+Built with correctness-first principles: **idempotent writes**, **integer-cent money**, **strict TypeScript**, and **retry-safe API design**.
+
+---
+
+## Why TypeScript?
+
+| Concern | JavaScript (v1) | TypeScript (v2) |
+|---------|-----------------|-----------------|
+| Money safety | Runtime-only integer checks | Branded `Cents` type — compiler prevents float assignment |
+| API contracts | Implicit, documented in comments | Explicit interfaces (`CreateExpenseRequest`, `ListExpensesResponse`) |
+| Validation | Returns generic object | Discriminated union (`ValidationResult`) — compiler forces exhaustive checks |
+| Error handling | Generic `Error` | Typed `AppError` hierarchy with `statusCode` and `fields` |
+| Categories | String array | Literal union type (`ExpenseCategory`) — typos caught at compile time |
+| Null safety | Manual checks | `strict: true` — compiler enforces null/undefined handling |
+
+The migration was intentional and scoped: same architecture, same API, same behavior — but now with compile-time guarantees that prevent entire classes of bugs.
 
 ---
 
@@ -21,7 +36,7 @@ Built with correctness-first principles: **idempotent writes**, **integer-cent m
 └──────────────────────┼──────────────────────────────┘
                        │  HTTP (JSON)
 ┌──────────────────────┼──────────────────────────────┐
-│                  Server (Express)                   │
+│              Server (Express + TypeScript)           │
 │  ┌───────────────────▼───────────────────────────┐  │
 │  │  Routes  →  Service  →  Model  →  SQLite DB   │  │
 │  │                                               │  │
@@ -36,20 +51,24 @@ Built with correctness-first principles: **idempotent writes**, **integer-cent m
 
 ```
 expense-tracker/
-├── backend/              # Express API + SQLite
+├── backend/                # Express API + SQLite (TypeScript)
+│   ├── src/
+│   │   ├── index.ts        # Entry point, middleware, static serving
+│   │   ├── types/          # Domain types (Expense, Cents) + API contracts
+│   │   ├── db/             # Database init, migrations, WAL mode
+│   │   ├── models/         # Data access (typed prepared statements)
+│   │   ├── services/       # Business logic (idempotency flow)
+│   │   ├── routes/         # HTTP handlers (typed Request/Response)
+│   │   ├── utils/          # Validation, logger, typed error classes
+│   │   └── tests/          # Unit + integration tests (node:test + tsx)
+│   ├── tsconfig.json       # Strict TypeScript configuration
+│   └── dist/               # Compiled JS output (gitignored)
+├── frontend/               # React + Vite (JSX)
 │   └── src/
-│       ├── index.js      # Entry point, middleware, static serving
-│       ├── db/           # Database init, migrations, WAL mode
-│       ├── models/       # Data access (prepared statements)
-│       ├── services/     # Business logic (idempotency flow)
-│       ├── routes/       # HTTP handlers (thin, delegates to service)
-│       ├── utils/        # Validation, structured logger
-│       └── tests/        # Unit + integration tests (node:test)
-├── frontend/             # React + Vite
-│   └── src/
-│       ├── components/   # ExpenseForm, ExpenseList, FilterBar
-│       ├── hooks/        # useExpenses (state management)
-│       └── utils/        # API client (retry logic), money helpers
+│       ├── components/     # ExpenseForm, ExpenseList, FilterBar
+│       ├── hooks/          # useExpenses (state management)
+│       └── utils/          # API client (retry logic), money helpers
+├── render.yaml             # Render Blueprint for deployment
 └── README.md
 ```
 
@@ -77,19 +96,38 @@ expense-tracker/
 - The client never needs to check for duplicates; the server handles it transparently.
 - The API consumer can retry indefinitely without risk.
 
-### 2. Money Handling (Integer Cents)
+### 2. Money Handling (Branded Integer Cents)
 
 **Problem:** IEEE 754 floating-point arithmetic produces rounding errors (e.g., `0.1 + 0.2 !== 0.3`). Financial calculations require exact precision.
 
 **Solution:**
 - All monetary values are stored and transmitted as **integer cents** (e.g., `$12.50` → `1250`).
+- TypeScript enforces this with a **branded type**: `type Cents = number & { readonly __brand: 'Cents' }`.
+- The `asCents()` helper is the only way to create a `Cents` value — forcing explicit conversion at API boundaries.
 - The database column has `CHECK(amount > 0)` — no zero or negative amounts at the DB level.
-- Conversion happens **only at the UI boundary**:
-  - `dollarsToCents("12.50")` → `1250` (string manipulation, no floats).
-  - `centsToDisplay(1250)` → `"$12.50"` (integer math only).
 - Totals are computed via `SQL SUM()` on integer columns — no floating-point accumulation errors.
 
-### 3. Persistence: SQLite (better-sqlite3)
+### 3. Type System Design
+
+```typescript
+// Branded type — prevents accidental float assignment
+type Cents = number & { readonly __brand: 'Cents' };
+
+// Literal union — typos caught at compile time
+type ExpenseCategory = 'food' | 'transport' | 'utilities' | ...;
+
+// Discriminated union — forces exhaustive handling
+type ValidationResult =
+  | { valid: true }
+  | { valid: false; errors: Record<string, string> };
+
+// Typed error hierarchy — structured error responses
+class AppError extends Error {
+  constructor(message: string, public readonly statusCode: number) { ... }
+}
+```
+
+### 4. Persistence: SQLite (better-sqlite3)
 
 **Why SQLite:**
 - Zero configuration, no external services.
@@ -98,17 +136,13 @@ expense-tracker/
 - Prepared statements for safety and performance.
 - Sufficient for single-user/small-team personal finance tool.
 
-**Trade-offs:**
-- Single-writer model limits write concurrency (acceptable for this use case).
-- Not suitable for distributed multi-server deployments without external DB.
-
-### 4. Resilience
+### 5. Resilience
 
 - **Frontend retry logic:** Exponential backoff (500ms × 2^attempt) with max 3 retries.
 - **Retry discrimination:** Only retries on 5xx and network errors. 4xx (validation) errors are never retried.
 - **Double-click protection:** Submit button disabled during request.
 - **Graceful shutdown:** `SIGTERM`/`SIGINT` handlers close DB connections cleanly.
-- **Structured logging:** JSON-line format for production observability.
+- **Structured logging:** JSON-line format with `[expense:create]` prefixed log messages.
 
 ---
 
@@ -198,7 +232,7 @@ npm install
 
 # --- Development (two terminals) ---
 
-# Terminal 1: Start backend (port 3001)
+# Terminal 1: Start backend with hot-reload (port 3001)
 cd backend
 npm run dev
 
@@ -209,26 +243,28 @@ npm run dev
 # Open http://localhost:5173
 ```
 
+### Build & Run (Production Mode)
+
+```bash
+cd backend
+npm run build    # Compiles TypeScript → dist/
+npm start        # Runs dist/index.js
+```
+
 ### Run Tests
 
 ```bash
 cd backend
-npm test
+npm test         # Runs via tsx (no build needed)
 ```
+
+---
 
 ## Deployment (Render — Single Service)
 
 The application is designed for **single-service deployment**: Express serves both the API and the built React frontend from `frontend/dist`.
 
-### Option A: Render Blueprint (Recommended)
-
-A `render.yaml` is included in the repo root. To deploy:
-
-1. Push the repo to GitHub.
-2. Go to [Render Dashboard](https://dashboard.render.com) → **New** → **Blueprint**.
-3. Connect your GitHub repo → Render auto-detects `render.yaml` and deploys.
-
-### Option B: Render Web Service (Manual)
+### Render Web Service
 
 1. Push the repo to GitHub.
 
@@ -236,11 +272,11 @@ A `render.yaml` is included in the repo root. To deploy:
 
 3. Connect your GitHub repo and configure:
 
-| Setting          | Value                                                                            |
-|------------------|----------------------------------------------------------------------------------|
-| Root Directory   | `backend`                                                                        |
-| Build Command    | `npm install && cd ../frontend && npm install && npm run build`                  |
-| Start Command    | `npm start`                                                                      |
+| Setting          | Value                                                                                        |
+|------------------|----------------------------------------------------------------------------------------------|
+| Root Directory   | `backend`                                                                                    |
+| Build Command    | `npm install && npm run build && cd ../frontend && npm install && npm run build`              |
+| Start Command    | `npm start`                                                                                  |
 
 4. Add environment variable: `NODE_ENV` = `production`
 
@@ -255,22 +291,6 @@ A `render.yaml` is included in the repo root. To deploy:
 | `DB_PATH`  | `./data/expenses.db`     | SQLite database path                         |
 | `LOG_LEVEL`| `info`                   | `debug`, `info`, `warn`, `error`             |
 
-### Option C: Manual / Docker
-
-```bash
-# Build frontend
-cd frontend
-npm install
-npm run build
-
-# Start production server
-cd ../backend
-npm install --production
-NODE_ENV=production node src/index.js
-
-# App is now on http://localhost:3001
-```
-
 ### Important: SQLite on Render
 
 Render's free tier uses **ephemeral filesystems** — the SQLite database file will be lost on each deploy. For a persistent database:
@@ -284,34 +304,38 @@ Render's free tier uses **ephemeral filesystems** — the SQLite database file w
 | Decision | Rationale |
 |----------|-----------|
 | SQLite over PostgreSQL | Zero-config, ACID-compliant, perfect for single-service deployment. Trades horizontal scalability for simplicity. |
+| TypeScript with branded types | Adds compile-time safety for money and categories without runtime overhead. The branded `Cents` type is erased at compile time. |
+| `@types/*` in dependencies | Required because Render builds with `NODE_ENV=production` which skips devDependencies. Trade-off: slightly larger install, but necessary for CI/CD. |
 | Fixed category list | Prevents typos and normalizes data. Trades flexibility for consistency. |
 | No authentication | Out of scope for a personal finance tool exercise. Would add JWT/session auth in production. |
 | No pagination | Acceptable for personal expense volumes. Would add cursor-based pagination at scale. |
 | No edit/delete | Intentionally omitted to keep the scope focused on correctness. Trivial to add. |
 | Server-computed totals | `SUM()` in SQL is more accurate and efficient than client-side reduction over integer cents. |
-| String-based dollar→cent conversion | Avoids `parseFloat` entirely — uses string splitting to prevent floating-point contamination. |
+| Frontend stays JSX | The assignment focus is backend engineering. React frontend is stable and working — migrating it to TSX adds no correctness value. |
 
 ---
 
 ## What I Would Add Next
 
 1. **Edit and delete** expenses (with soft-delete for audit trail)
-2. **Category summary view** (total per category, pie chart)
-3. **Pagination** (cursor-based for stable ordering)
-4. **Authentication** (JWT or session-based)
-5. **PostgreSQL migration** for multi-instance deployments
-6. **E2E tests** (Playwright) for critical user flows
-7. **Rate limiting** on POST endpoint
-8. **CSV export** for tax/accounting
+2. **Zod validation** replacing manual validation (schema-first, auto-inferred types)
+3. **Category summary view** (total per category, pie chart)
+4. **Pagination** (cursor-based for stable ordering)
+5. **Authentication** (JWT or session-based)
+6. **PostgreSQL migration** for multi-instance deployments
+7. **E2E tests** (Playwright) for critical user flows
+8. **Rate limiting** on POST endpoint
 
 ---
 
 ## Tech Stack
 
-| Layer    | Technology                          |
-|----------|-------------------------------------|
-| Frontend | React 19, Vite 8                   |
-| Backend  | Node.js, Express 4                 |
-| Database | SQLite (better-sqlite3), WAL mode  |
-| Testing  | Node.js built-in test runner       |
-| Styling  | Vanilla CSS, Inter font            |
+| Layer    | Technology                                   |
+|----------|----------------------------------------------|
+| Language | TypeScript 5, strict mode                    |
+| Frontend | React 19, Vite 8                             |
+| Backend  | Node.js, Express 4                           |
+| Database | SQLite (better-sqlite3), WAL mode            |
+| Testing  | Node.js built-in test runner + tsx            |
+| Styling  | Vanilla CSS, Inter font                      |
+| Deploy   | Render (single-service, Blueprint)           |
